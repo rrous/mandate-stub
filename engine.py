@@ -63,7 +63,15 @@ def _apply_action(game, player, commander, action, target_id):
         })
     if action == "explore":
         pl = game.planets[target_id]
-        pl.revealed_to.add(player.idx)
+        if pl.owner is None and commander is not None:
+            # unclaimed planet: a Commander's explore doubles as a direct occupation
+            # bid, resolved through the same pending/evaluation pipeline as 'send'
+            # (so a same-round tie between two explorers still contests properly).
+            # Generic bonus explores (no Commander identity) never occupy, only peek.
+            pl.public = True
+            game.pending.setdefault(target_id, []).append((player.idx, commander.power))
+        else:
+            pl.revealed_to.add(player.idx)  # already held, or no Commander -> peek only
     elif action == "strengthen_home":
         commander.power = min(commander.power + 1, 10)
     elif action == "send":
