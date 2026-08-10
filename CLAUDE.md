@@ -39,11 +39,23 @@ python3 trace.py                 # one seeded game, per-round summary table
 python3 trace_detailed.py        # one seeded game, full per-action + board log (verbose)
 python3 run_sim_v3.py            # Monte Carlo sweep: baseline vs. marker_defense_power vs. actions_divisor
 python3 run_sim_v4_overlap.py    # Monte Carlo: does win rate correlate with identity Value-overlap?
+python3 run_sim_logged.py --run-tag <label> -n 1500   # persist a batch to sim_log.sqlite (see below)
 ```
 For a new hypothesis Roman raises ("does X correlate with the win rate"),
 copy the pattern in `run_sim_v4_overlap.py` rather than writing a new
 harness from scratch — it already handles trial looping, seat-permutation,
 and per-trial data capture correctly.
+
+## Persistent simulation log (`sim_log.sqlite`)
+`run_sim_logged.py` persists games to `sim_log.sqlite` (schema in
+`simlog.py`) instead of just printing a summary — one row per game/seat
+always, plus full per-action/per-capture detail for a bounded `--detailed-n`
+subset. Query it directly (`python3 -m sqlite3` isn't installed here — use
+Python's `sqlite3` module) for retrospective analytical questions instead
+of writing a new one-off harness for every question. The file is committed
+(this environment doesn't persist otherwise) — expect it to grow; re-run
+`run_sim_logged.py` with a `--run-tag` per lever/hypothesis so queries can
+`GROUP BY run_tag`.
 
 ## After every session
 Update `STATUS.md`: move resolved open questions into the confirmed

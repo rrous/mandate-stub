@@ -251,8 +251,17 @@ def run_round(game, policies, generic_policy=None):
     game.rounds_played = game.round_no
 
 
-def run_game(rng, policies_by_idx, config=None, generic_policy=None):
+def run_game(rng, policies_by_idx, config=None, generic_policy=None,
+             record_captures=False, record_actions=False):
+    """record_captures/record_actions: opt in to populating game.capture_log /
+    game.action_log (see _apply_action / _resolve_evaluation's hasattr checks) for
+    later persistence -- e.g. via simlog.py / run_sim_logged.py. Both default off,
+    so existing callers are unaffected."""
     game = new_game(rng, config=config)
+    if record_captures or record_actions:
+        game.capture_log = []
+    if record_actions:
+        game.action_log = []
     while not game.ended and game.round_no < MAX_ROUNDS:
         run_round(game, policies_by_idx, generic_policy=generic_policy)
     if not game.ended:

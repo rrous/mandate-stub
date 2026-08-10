@@ -1,0 +1,129 @@
+"""
+Mandate STUB v0 -- simulation log. Persists games to a local SQLite file so
+later analytical questions ("does X correlate with the win rate", "how often
+does recruit fire before round 5") don't each need a bespoke harness written
+from scratch.
+
+Two tiers, matched to run_sim_logged.py's --detailed-n:
+  - Always: one row in `games` (config, winner, end_reason, rounds_played,
+    capture-count aggregates) and one row per seat in `game_players` (policy,
+    final_vb, alive, commander count). Cheap -- fine at N=thousands.
+  - Opt-in per game (`detailed=1`): every single action in `actions`, and every
+    successful capture/recruit event in `captures`. An order of magnitude more
+    rows than the summary tier, so run_sim_logged.py only turns it on for a
+    bounded --detailed-n games per batch, not the whole run.
+
+`run_tag` groups games from one run_sim_logged.py invocation (one lever
+setting / one hypothesis) so queries can GROUP BY / compare across tags.
+"""
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS games (
+    game_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_tag TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    marker_defense_power INTEGER,
+    actions_divisor INTEGER,
+    winner_seat INTEGER,
+    winner_policy TEXT,
+    end_reason TEXT NOT NULL,
+    rounds_played INTEGER NOT NULL,
+    n_captures_free INTEGER NOT NULL,
+    n_captures_contested INTEGER NOT NULL,
+    n_recruits INTEGER NOT NULL,
+    n_guardians_defeated INTEGER NOT NULL,
+    detailed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS game_players (
+    game_id INTEGER NOT NULL REFERENCES games(game_id),
+    seat INTEGER NOT NULL,
+    policy TEXT NOT NULL,
+    final_vb INTEGER NOT NULL,
+    alive INTEGER NOT NULL,
+    n_commanders INTEGER NOT NULL,
+    is_winner INTEGER NOT NULL,
+    PRIMARY KEY (game_id, seat)
+);
+CREATE TABLE IF NOT EXISTS actions (
+    game_id INTEGER NOT NULL REFERENCES games(game_id),
+    round INTEGER NOT NULL,
+    seat INTEGER NOT NULL,
+    policy TEXT NOT NULL,
+    commander_power INTEGER,
+    action TEXT NOT NULL,
+    target_planet INTEGER
+);
+CREATE TABLE IF NOT EXISTS captures (
+    game_id INTEGER NOT NULL REFERENCES games(game_id),
+    round INTEGER NOT NULL,
+    planet INTEGER NOT NULL,
+    new_owner_seat INTEGER NOT NULL,
+    new_owner_policy TEXT NOT NULL,
+    old_owner_seat INTEGER,
+    old_owner_policy TEXT,
+    contested INTEGER NOT NULL,
+    power_used INTEGER NOT NULL,
+    recruited INTEGER NOT NULL,
+    defeated_guardian INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_games_run_tag ON games(run_tag);
+CREATE INDEX IF NOT EXISTS idx_game_players_policy ON game_players(policy);
+CREATE INDEX IF NOT EXISTS idx_actions_game ON actions(game_id);
+CREATE INDEX IF NOT EXISTS idx_captures_game ON captures(game_id);
+"""
+
+
+def get_conn(path):
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def record_game(conn, run_tag, seed, config, game, seat_policy, detailed):
+    """seat_policy: dict seat_idx -> policy name string. game must have been run
+    with record_captures=True (record_actions=True too, iff detailed)."""
+    free = sum(1 for e in game.capture_log if not e["contested"])
+    contested = sum(1 for e in game.capture_log if e["contested"])
+    recruits = sum(1 for e in game.capture_log if e.get("recruited"))
+    guardians_defeated = sum(1 for e in game.capture_log if e.get("defeated_guardian"))
+
+    cur = conn.execute(
+        "INSERT INTO games (run_tag, seed, marker_defense_power, actions_divisor, "
+        "winner_seat, winner_policy, end_reason, rounds_played, n_captures_free, "
+        "n_captures_contested, n_recruits, n_guardians_defeated, detailed) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (run_tag, seed, config.marker_defense_power, config.actions_divisor,
+         game.winner, seat_policy.get(game.winner), game.end_reason, game.rounds_played,
+         free, contested, recruits, guardians_defeated, int(detailed)),
+    )
+    game_id = cur.lastrowid
+
+    for p in game.players:
+        conn.execute(
+            "INSERT INTO game_players (game_id, seat, policy, final_vb, alive, "
+            "n_commanders, is_winner) VALUES (?,?,?,?,?,?,?)",
+            (game_id, p.idx, seat_policy[p.idx], p.vb, int(p.alive),
+             len(p.commanders), int(p.idx == game.winner)),
+        )
+
+    if detailed:
+        for e in game.action_log:
+            conn.execute(
+                "INSERT INTO actions (game_id, round, seat, policy, commander_power, "
+                "action, target_planet) VALUES (?,?,?,?,?,?,?)",
+                (game_id, e["round"], e["player"], seat_policy[e["player"]],
+                 e["commander_power"], e["action"], e["target"]),
+            )
+        for e in game.capture_log:
+            old_owner = e["old_owner"]
+            conn.execute(
+                "INSERT INTO captures (game_id, round, planet, new_owner_seat, "
+                "new_owner_policy, old_owner_seat, old_owner_policy, contested, "
+                "power_used, recruited, defeated_guardian) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (game_id, e["round"], e["planet"], e["new_owner"], seat_policy[e["new_owner"]],
+                 old_owner, seat_policy[old_owner] if old_owner is not None else None,
+                 int(e["contested"]), e["power_used"], int(e.get("recruited", False)),
+                 int(e.get("defeated_guardian", False))),
+            )
+    return game_id
