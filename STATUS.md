@@ -77,6 +77,15 @@ result comes in. Don't just prose-summarize — keep the tables current.
   is full. The engine supports choosing to fight with a free slot too
   (per Roman — a future smarter/adversarial bot or human could prefer it),
   but no current policy does.
+- **Bot policy for idle exploration (jackpot-seeking)**: when a player has 2
+  Commanders and a Planet that would score a genuine 2VB (both Commander-
+  Values match — either the exact matching pair, or any of the 5 Planets
+  containing the shared Value under double-commitment) might still be
+  hidden (not yet known_to this player), rational bots explore for
+  certain instead of rolling `explore_bias` — this only overrides the idle
+  fallback, not the mismatch/recruit/send priorities above it. A single
+  Commander can never hit 2VB (a Planet's two Values are always distinct),
+  so this is inert until a player's 2nd Commander is recruited.
 - **Invested-surplus-returns-home**: on capture or voluntary withdrawal,
   only the *base* defense value present at moment of capture is lost. Any
   power added afterwards via `strengthen_planet` (tracked via
@@ -99,7 +108,7 @@ result comes in. Don't just prose-summarize — keep the tables current.
 | # | Principle | Status | Evidence |
 |---|---|---|---|
 | Z1 | Turn-order fairness | ⚠️ probably OK, thin evidence | Seat win-rate spread ~22–29% on one 1500-trial run with rational bots — looked flat, but not re-verified after the per-Commander scoring fix. Known tie-break artifact: round 2+ ties broken by seat idx (favours low idx), should be randomized. |
-| Z2 | No dominant strategy | ❌ **VIOLATED, narrowing further** | Spread keeps narrowing across the two structural changes this session: 25pp (orig.) → 16.6pp (explore-occupy) → 12.4pp (+ Commander recruit), N=1500. No single policy is clearly dominant anymore — `lean_stack` 30.9%, `stacker` 25.9%, `lean_explore` 24.7%, `explorer` 18.5% (a cross-check at N=3000 puts `stacker` slightly ahead of `lean_stack` instead — order between those two is within noise, not settled). Still not flat, still the live open problem. |
+| Z2 | No dominant strategy | ❌ **VIOLATED, narrowing further** | Spread keeps narrowing: 25pp (orig.) → 16.6pp (explore-occupy) → 12.4pp (+ Commander recruit) → 10.6pp (+ jackpot-seeking idle policy), N=1500. No single policy is clearly dominant — `lean_stack` 29.5%, `stacker` 28.3%, `lean_explore` 23.3%, `explorer` 18.9% (order between `lean_stack`/`stacker` keeps flipping run to run — within noise, not settled). Still not flat, still the live open problem. |
 | Z3 | Every choice matters | not yet tested | No Sobol-index or sensitivity analysis run yet. |
 | Z4 | Draws rare | not yet cleanly tested | Early proxy metric (~10% "ties at max VB") was too broad (counted eliminated players); needs a real definition before trusting a number. |
 | Z5 | Mutual influence | partial by construction | Competition for shared Planets exists (contested captures observed, e.g. 6/16 in one traced game). "Benefit for others" (Z5c) deliberately left emergent/social (Roman's Diplomacy comparison), not mechanical — confirmed NOT visible to bots in simulation, C-class only. |
@@ -145,6 +154,20 @@ than the pre-explore-occupation 10.6 baseline too), cap-hit 16.1%→2.1%
 (better than the original 4.3%). Best guess why: going from 1→2
 Commanders mid-game unlocks a 2nd action/round, so the recruit path
 speeds up scoring throughput enough to outweigh the earlier slowdown.
+**Tested, kept**: jackpot-seeking idle policy (see Confirmed ruleset) —
+N=1500, baseline cell, on top of the above: win rate spread 12.4pp→10.6pp
+(`lean_stack` 29.5%, `stacker` 28.3%, `lean_explore` 23.3%, `explorer`
+18.9%), mean rounds 9.8→9.5, cap-hit 2.1%→1.8%. Small further narrowing,
+same direction as the last two changes, but this one is a bot-policy
+quality fix, not a rule/mechanism change — flagging so it doesn't get
+mis-read alongside the structural ones above it. Underlying behaviour
+(sim_log.sqlite, 30-game detailed sample, post-change): `stacker` still
+only explores 16% of its actions (close to its own bare `explore_bias` —
+the jackpot override rarely ends up mattering for it in practice) vs.
+`explorer` at 41%; `stacker`'s average final Commander count ticked up
+slightly, 1.42→1.47 (measured pre/post on separate 300-game batches).
+Reads as `lean_stack`/`explorer` picking up more of the win-rate slack
+than `stacker` actually reforming its behaviour — not a strong effect yet.
 **Tested, rejected**: `actions_divisor` (extra actions per owned Planet) —
 no effect, slightly counterproductive at low divisors (rewards the
 snowball rather than countering it).

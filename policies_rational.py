@@ -4,7 +4,7 @@ No degenerate bots (pure random / do-nothing) — every policy grabs positive-VB
 targets when available and releases mismatched holdings. The only free parameter
 is idle behaviour when nothing is currently worth taking: explore vs. stack power.
 """
-from entities import MAX_POWER
+from entities import MAX_POWER, N_VALUES
 
 
 def _unrevealed_planets(player, game):
@@ -46,6 +46,24 @@ def _known_guarded_planets(player, game):
             if pl.known_to(player.idx) and pl.owner is None and pl.commander is not None]
 
 
+def _hidden_jackpot_exists(player, game):
+    """True if a Planet not yet known to this player could still be a genuine
+    2VB match for their *current* identity (both Commander-values match) --
+    i.e. there's a concrete reason to keep exploring, not just idle curiosity.
+    A single Commander can never 2-match (a Planet's two Values are always
+    distinct), so this is only live once a player has recruited a 2nd."""
+    if len(player.commanders) < 2:
+        return False
+    values = {c.value for c in player.commanders}
+    if len(values) == 2:
+        jackpot_pairs = {frozenset(values)}  # the one exact-pair Planet
+    else:
+        (v,) = values  # double commitment: any Planet containing v is a 2VB hit
+        jackpot_pairs = {frozenset((v, other)) for other in range(N_VALUES) if other != v}
+    return any(frozenset(pl.values) in jackpot_pairs and not pl.known_to(player.idx)
+               for pl in game.planets)
+
+
 def make_rational_policy(explore_bias):
     """explore_bias in [0,1]: probability of exploring vs. stacking power when idle."""
     def policy(player, commander, game, rng):
@@ -75,7 +93,13 @@ def make_rational_policy(explore_bias):
         can_power = commander.power < MAX_POWER
         can_stack_planet = bool(own)
 
-        if can_explore and (rng.random() < explore_bias or not (can_power or can_stack_planet)):
+        # A still-hidden 2VB (both-Values-match) Planet is worth a certain look,
+        # not just an explore_bias roll -- overrides the idle bias, not the
+        # mismatch/recruit/send priorities above it.
+        jackpot_pending = can_explore and _hidden_jackpot_exists(player, game)
+
+        if can_explore and (jackpot_pending or rng.random() < explore_bias
+                             or not (can_power or can_stack_planet)):
             return "explore", rng.choice(unrevealed).id
         if can_power:
             return "strengthen_home", None
@@ -94,7 +118,8 @@ def generic_policy(player, game, rng):
         return "withdraw", rng.choice(mism).id
     unrevealed = _unrevealed_planets(player, game)
     own = _own_planets(player, game)
-    if unrevealed and (not own or rng.random() < 0.5):
+    jackpot_pending = bool(unrevealed) and _hidden_jackpot_exists(player, game)
+    if unrevealed and (jackpot_pending or not own or rng.random() < 0.5):
         return "explore", rng.choice(unrevealed).id
     if own:
         return "strengthen_planet", rng.choice(own).id
