@@ -3,8 +3,8 @@ Mandate STUB v0 — engine. One game = repeated rounds until race-to-X or elimin
 No coalitions modeled (per current scope).
 """
 from dataclasses import dataclass, field
-from entities import (gen_commanders, gen_planets, draft, score_planet_for_player,
-                       N_PLAYERS, MAX_POWER)
+from entities import (gen_commanders, gen_planets, draft, seed_planet_commanders,
+                       score_planet_for_player, N_PLAYERS, MAX_POWER)
 
 VP_TARGET = 15
 MAX_ROUNDS = 60  # safety cap; hitting this is logged as an anomaly, not a real ending
@@ -36,7 +36,8 @@ class Game:
 def new_game(rng, config=None):
     commanders = gen_commanders(rng)
     planets = gen_planets(rng)
-    players = draft(rng, commanders)
+    players, leftover = draft(rng, commanders)
+    seed_planet_commanders(rng, planets, leftover)
     return Game(rng=rng, planets=planets, players=players, config=config or Config())
 
 
@@ -63,21 +64,48 @@ def _apply_action(game, player, commander, action, target_id):
         })
     if action == "explore":
         pl = game.planets[target_id]
-        if pl.owner is None and commander is not None:
-            # unclaimed planet: a Commander's explore doubles as a direct occupation
-            # bid, resolved through the same pending/evaluation pipeline as 'send'
-            # (so a same-round tie between two explorers still contests properly).
-            # Generic bonus explores (no Commander identity) never occupy, only peek.
+        if pl.owner is None and pl.commander is None and commander is not None:
+            # unclaimed, unguarded planet: a Commander's explore doubles as a direct
+            # occupation bid, resolved through the same pending/evaluation pipeline
+            # as 'send' (so a same-round tie between two explorers still contests
+            # properly). Generic bonus explores (no Commander identity) never
+            # occupy, only peek. A guarded planet (Commander feature) never gets
+            # auto-occupied this way either -- taking it needs 'recruit' or 'send'.
             pl.public = True
             game.pending.setdefault(target_id, []).append((player.idx, commander.power))
         else:
-            pl.revealed_to.add(player.idx)  # already held, or no Commander -> peek only
+            pl.revealed_to.add(player.idx)  # guarded / already held / no Commander -> peek only
     elif action == "strengthen_home":
         commander.power = min(commander.power + 1, 10)
     elif action == "send":
         pl = game.planets[target_id]
         pl.public = True  # sending forces public reveal
         game.pending.setdefault(target_id, []).append((player.idx, commander.power))
+    elif action == "recruit":
+        # Free (no Power check) claim of a Planet's neutral Commander feature, if
+        # the player still has a roster slot (<2). Resolves immediately (first
+        # mover in turn order wins a same-round collision), unlike 'send' captures
+        # which are deferred and contested by Power. Recruiting also captures the
+        # Planet itself (Commander joins the roster, the Planet gets a marker).
+        pl = game.planets[target_id]
+        if pl.owner is None and pl.commander is not None and len(player.commanders) < 2:
+            guardian = pl.commander
+            guardian.owner = player.idx
+            player.commanders.append(guardian)
+            pl.commander = None
+            pl.owner = player.idx
+            pl.public = True
+            if game.config.marker_defense_power is not None:
+                pl.marker_power = game.config.marker_defense_power
+            else:
+                pl.marker_power = commander.power
+            pl.base_power_at_capture = pl.marker_power
+            if hasattr(game, "capture_log"):
+                game.capture_log.append({
+                    "round": game.round_no, "planet": target_id, "new_owner": player.idx,
+                    "old_owner": None, "contested": False, "power_used": commander.power,
+                    "recruited": True, "defeated_guardian": False,
+                })
     elif action == "withdraw":
         pl = game.planets[target_id]
         if pl.owner == player.idx:
@@ -96,7 +124,12 @@ def _resolve_evaluation(game):
     for pid, arrivals in game.pending.items():
         pl = game.planets[pid]
         incumbent_owner = pl.owner
-        incumbent_power = pl.marker_power if incumbent_owner is not None else -1
+        if incumbent_owner is not None:
+            incumbent_power = pl.marker_power
+        elif pl.commander is not None:
+            incumbent_power = pl.commander.power  # neutral guardian defends like an incumbent
+        else:
+            incumbent_power = -1
         # collapse a player's own multiple arrivals at the same planet (never a self-tie)
         by_player = {}
         for idx, p in arrivals:
@@ -113,7 +146,10 @@ def _resolve_evaluation(game):
                 surplus = max(0, pl.marker_power - pl.base_power_at_capture)
                 _return_power_home(game, incumbent_owner, surplus)
             was_contested = incumbent_owner is not None
+            defeated_guardian = incumbent_owner is None and pl.commander is not None
             pl.owner = new_owner
+            if defeated_guardian:
+                pl.commander = None  # lost the fight -> removed from the game (not recruited)
             if game.config.marker_defense_power is not None:
                 pl.marker_power = game.config.marker_defense_power
             else:
@@ -124,6 +160,7 @@ def _resolve_evaluation(game):
                     "round": game.round_no, "planet": pid, "new_owner": new_owner,
                     "old_owner": incumbent_owner, "contested": was_contested,
                     "power_used": new_power,
+                    "recruited": False, "defeated_guardian": defeated_guardian,
                 })
         else:
             pass  # tie among newcomers exceeding incumbent -> contest fails, no change

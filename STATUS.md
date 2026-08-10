@@ -6,9 +6,31 @@ result comes in. Don't just prose-summarize — keep the tables current.
 ## Confirmed ruleset
 
 - **Setup**: 6 abstract Values, 12 Commanders (2 per Value), 15 Planets
-  (every unique 2-Value combination exactly once, no duplicates). Draft: 2
-  random Commanders per player (8 of 12 used), one swap allowed by the real
-  rules (not modeled in bots — stated simplification).
+  (every unique 2-Value combination exactly once, no duplicates). Draft: 1
+  random Commander per player at start (4 of 12 used) — only that Commander
+  scores VB until a second is recruited (see Planet-Commander feature,
+  below). One swap allowed by the real rules for the drafted Commander (not
+  modeled in bots — stated simplification).
+- **Planet feature — Commander (first of the future Planet-feature family;
+  others like extra Power/actions/defense are not modeled yet)**: the other
+  8 Commanders are seeded one each onto 8 of the 15 Planets at game start
+  (random, no duplicates); the remaining 7 Planets get no feature. Hidden
+  until explored, same channel as Planet Values (`revealed_to`/`known_to`,
+  per-player secret, not broadcast). A player can **recruit** a Planet's
+  Commander (new action, needs a free roster slot — hard cap 2/player):
+  free, no Power check, resolves immediately (first mover in turn order
+  wins a same-round collision, unlike `send` which is deferred/contested).
+  Success = the neutral Commander joins the roster (their Value scores from
+  then on) **and** the Planet is captured in the same action, normal
+  marker/base_power_at_capture. Alternatively a guarded Planet can be
+  attacked via `send` instead — required once the roster is full (2/2),
+  optional otherwise (a player may choose to fight rather than recruit).
+  Combat is the normal strict-overpower/ties-favour-defender rule, with the
+  neutral Commander's own Power (always 1 — he never acts, never grows) as
+  the defense value; a defeated guardian is **removed from the game**, not
+  captured or recruited by the winner. `explore` on a guarded Planet is
+  peek-only, never auto-occupies (unlike a plain unclaimed Planet) —
+  taking it needs `recruit` or `send`.
 - **Identity & scoring**: a player's identity = the Values of both drafted
   Commanders, counted **per Commander, not deduplicated**. Two Commanders
   of the same Value = 2 VB from a single-Value planet match ("double
@@ -20,18 +42,23 @@ result comes in. Don't just prose-summarize — keep the tables current.
   order: round 1 = random seat + clockwise; round 2+ = descending current
   VB (ties broken by seat index — known minor artifact, see Open
   Questions). Within a round: snake order, e.g. [P0,P1,P2,P3,P3,P2,P1,P0].
-- **Actions** (1 per Commander-turn): explore (on an unclaimed Planet: a
-  Commander's explore now directly bids to occupy it, resolved through the
-  same pending/evaluation pipeline as `send` — so a same-round collision
-  between two explorers still contests properly; on a Planet someone
-  already holds: private peek only, contesting it still requires `send`),
-  send (move to a Planet — forces public reveal if hidden), strengthen_home
-  (+1 Commander Power, cap 10), withdraw (remove own marker),
-  strengthen_planet (+1 marker Power, no Commander needed). Optional
-  generic bonus actions (`Config.actions_divisor`) grant floor(owned/N)
-  extra explore/strengthen_planet/withdraw slots — tested, no meaningful
-  effect, low priority to revisit. Generic (Commander-less) explore never
-  occupies, only peeks — occupation is Commander-only by rule text.
+- **Actions** (1 per Commander-turn): explore (on an unclaimed, unguarded
+  Planet: a Commander's explore directly bids to occupy it, resolved
+  through the same pending/evaluation pipeline as `send` — so a same-round
+  collision between two explorers still contests properly; on a Planet
+  someone already holds, or a Planet with a Commander feature: private
+  peek only, taking it needs `send`/`recruit`), send (move to a Planet —
+  forces public reveal if hidden; against a guarded Planet, fights the
+  neutral Commander's own Power), recruit (claim a known guarded Planet's
+  Commander + the Planet itself, free but needs a roster slot — see Planet
+  feature above), strengthen_home (+1 Commander Power, cap 10), withdraw
+  (remove own marker), strengthen_planet (+1 marker Power, no Commander
+  needed). Optional generic bonus actions (`Config.actions_divisor`) grant
+  floor(owned/N) extra explore/strengthen_planet/withdraw slots — tested,
+  no meaningful effect, low priority to revisit. Generic (Commander-less)
+  explore never occupies, only peeks — occupation is Commander-only by
+  rule text; `recruit` is Commander-only too (not offered as a generic
+  action).
 - **Combat**: strict overpower to take a Planet; ties always favour the
   current owner. A tie among new arrivals with no owner beating them = the
   contest fails, nobody takes it. Commander Power is **never consumed** —
@@ -42,6 +69,14 @@ result comes in. Don't just prose-summarize — keep the tables current.
   Commander's Power). Default off (None = legacy: marker_power = capturing
   Commander's Power). Tested at 1: narrows the dominant-strategy win-rate
   spread meaningfully (see below) — promising, not yet made default.
+- **Bot policy for recruit-vs-fight**: rational bots always recruit a known
+  guarded Planet over fighting for it whenever they have a free roster slot
+  — recruit is (near-)strictly better (guaranteed vs. Power-conditional,
+  plus a permanent 2nd Commander = more actions/round on top of the same
+  Planet capture). Fighting a guarded Planet only happens once the roster
+  is full. The engine supports choosing to fight with a free slot too
+  (per Roman — a future smarter/adversarial bot or human could prefer it),
+  but no current policy does.
 - **Invested-surplus-returns-home**: on capture or voluntary withdrawal,
   only the *base* defense value present at moment of capture is lost. Any
   power added afterwards via `strengthen_planet` (tracked via
@@ -51,8 +86,9 @@ result comes in. Don't just prose-summarize — keep the tables current.
 - **Termination**: race-to-15 VB (game ends after the round someone
   crosses it), OR a player's VB drops below 0 → eliminated from taking
   turns (markers stay on board, still capturable). MAX_ROUNDS=60 safety
-  cap (~4% of games hit it in baseline — anomaly to watch, not a real
-  ending).
+  cap (~2% of games hit it as of the Commander-recruit feature, N=1500 —
+  down from ~4% pre-recruit; anomaly to watch, not a real ending, but no
+  longer worsening).
 - **Engine bug fixed**: a player's own two Commanders sent to the same
   unclaimed Planet in the same round used to self-cancel (treated as a tie
   between "rivals" who were the same player). Fixed by deduplicating
@@ -63,16 +99,16 @@ result comes in. Don't just prose-summarize — keep the tables current.
 | # | Principle | Status | Evidence |
 |---|---|---|---|
 | Z1 | Turn-order fairness | ⚠️ probably OK, thin evidence | Seat win-rate spread ~22–29% on one 1500-trial run with rational bots — looked flat, but not re-verified after the per-Commander scoring fix. Known tie-break artifact: round 2+ ties broken by seat idx (favours low idx), should be randomized. |
-| Z2 | No dominant strategy | ❌ **VIOLATED, narrowing** | `stacker` still strongest but spread narrowed after explore-direct-occupation (see below): 37.5→33.3% vs 12.5→16.7% for `explorer`, N=1500. Still the live open problem, not resolved. |
+| Z2 | No dominant strategy | ❌ **VIOLATED, narrowing further** | Spread keeps narrowing across the two structural changes this session: 25pp (orig.) → 16.6pp (explore-occupy) → 12.4pp (+ Commander recruit), N=1500. No single policy is clearly dominant anymore — `lean_stack` 30.9%, `stacker` 25.9%, `lean_explore` 24.7%, `explorer` 18.5% (a cross-check at N=3000 puts `stacker` slightly ahead of `lean_stack` instead — order between those two is within noise, not settled). Still not flat, still the live open problem. |
 | Z3 | Every choice matters | not yet tested | No Sobol-index or sensitivity analysis run yet. |
 | Z4 | Draws rare | not yet cleanly tested | Early proxy metric (~10% "ties at max VB") was too broad (counted eliminated players); needs a real definition before trusting a number. |
 | Z5 | Mutual influence | partial by construction | Competition for shared Planets exists (contested captures observed, e.g. 6/16 in one traced game). "Benefit for others" (Z5c) deliberately left emergent/social (Roman's Diplomacy comparison), not mechanical — confirmed NOT visible to bots in simulation, C-class only. |
 | Z6 | Skill wins, not always | untested | No skill-differentiated bot exists yet (all 4 current policies are "equally skilled", differing only in one bias parameter). |
 | Z7 | Every game differs | plausible, untested | Random draft + planet shuffle gives per-game variance; not measured directly (e.g. no "does the winning policy change with the specific draw" analysis yet). |
-| Z8 | Structural end | ✅ with acknowledged debt (growing) | Two structural boundaries (race-to-15, elimination <0) plus a 60-round safety cap (fallback, not the intended ending). Cap-hit rate jumped 4.3%→16.1% after explore-direct-occupation (see below) — not treated as a blocker: ending/convergence is expected to keep moving as more rules land, per Roman. Revisit once the ruleset stabilizes. |
+| Z8 | Structural end | ✅ with acknowledged debt | Two structural boundaries (race-to-15, elimination <0) plus a 60-round safety cap (fallback, not the intended ending). Cap-hit rate spiked 4.3%→16.1% after explore-direct-occupation, then dropped to 2.1% after adding the Commander recruit feature (2nd Commander unlocks a 2nd action/round sooner, speeds convergence) — net better than the original baseline. Not being chased deliberately (ending/convergence expected to keep moving as more rules land, per Roman) but currently trending the right way on its own. |
 | Z9 | Kingmaking priced, not free | plausible | Ties favour incumbent (raises cost of a weak player flipping a planet zero-risk); eliminated players' markers stay as neutral obstacles, not weapons. Not stress-tested via counterfactual sweep. |
 | Z10 | Randomness before decisions | ✅ | No dice; only randomness is draft + planet shuffle + explore targeting, all pre-decision. |
-| Z11 | Few rules, real depth | ✅ so far | 5 actions, 1 combat rule, 1 scoring rule. No exceptions layered on yet. |
+| Z11 | Few rules, real depth | ✅ so far | 6 actions (added `recruit`), 1 combat rule (now also covers guarded Planets), 1 scoring rule. First Planet-feature type (Commander) added, framed as one of a future family. |
 | Z12 | No snowball / suspense to the end | ❌ tied to Z2 | Same mechanism as Z2 — Power is free and permanent, so an early lead compounds. Not yet measured with a proper "suspense profile" (P(winner) over rounds). |
 | Z13 | Nothing free | ✅ | Single currency (the Commander-turn); explore/withdraw/strengthen all cost the same scarce action. |
 
@@ -96,6 +132,19 @@ Confirmed ruleset) — N=1500, baseline cell: win rate spread 25pp→16.6pp
 `explore` does), not calibration. Side effect, accepted for now: mean
 game length 10.6→16.3 rounds, 60-round cap-hit 4.3%→16.1% — Roman's call:
 not a blocker, ending/convergence will keep moving as more rules land.
+**Tested, kept**: Commander Planet-feature + `recruit` action (see
+Confirmed ruleset) — N=1500, baseline cell, on top of the above: win rate
+spread 16.6pp→12.4pp (`lean_stack` 30.9%, `stacker` 25.9%, `lean_explore`
+24.7%, `explorer` 18.5%; a N=3000 cross-check via `run_sim_v4_overlap.py`
+gives `stacker` 29.4%, `lean_stack` 28.4%, `lean_explore` 25.1%,
+`explorer` 17.2% — `stacker`/`lean_stack` order flips between runs, i.e.
+within noise, but no policy reads as clearly dominant in either). Also
+structural, not calibration. Unlike the explore-occupation change, this
+one *improved* Z8 instead of costing it: mean rounds 16.3→9.8 (better
+than the pre-explore-occupation 10.6 baseline too), cap-hit 16.1%→2.1%
+(better than the original 4.3%). Best guess why: going from 1→2
+Commanders mid-game unlocks a 2nd action/round, so the recruit path
+speeds up scoring throughput enough to outweigh the earlier slowdown.
 **Tested, rejected**: `actions_divisor` (extra actions per owned Planet) —
 no effect, slightly counterproductive at low divisors (rewards the
 snowball rather than countering it).

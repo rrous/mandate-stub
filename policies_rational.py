@@ -28,11 +28,22 @@ def _positive_beatable_targets(player, commander, game):
         matches = sum(1 for c in player.commanders if c.value in pl.values)
         if matches == 0:
             continue
-        incumbent_power = pl.marker_power if pl.owner is not None else -1
+        if pl.owner is not None:
+            incumbent_power = pl.marker_power
+        elif pl.commander is not None:
+            incumbent_power = pl.commander.power  # guarded: fight the neutral Commander
+        else:
+            incumbent_power = -1
         if commander.power > incumbent_power:  # ties favour incumbent -> not beatable
             out.append((pl, matches))
     out.sort(key=lambda t: -t[1])
     return out
+
+
+def _known_guarded_planets(player, game):
+    """Known Planets still holding their neutral 'Commander' feature, unowned."""
+    return [pl for pl in game.planets
+            if pl.known_to(player.idx) and pl.owner is None and pl.commander is not None]
 
 
 def make_rational_policy(explore_bias):
@@ -41,6 +52,18 @@ def make_rational_policy(explore_bias):
         mism = _mismatched_own(player, game)
         if mism:
             return "withdraw", rng.choice(mism).id
+
+        # Recruiting a known guarded Planet is (near-)strictly better than fighting
+        # for it whenever there's a roster slot free: guaranteed (no Power check)
+        # vs. conditional, and it gains a permanent 2nd Commander (more actions/
+        # round, more scoring surface) on top of the same Planet capture. So a
+        # rational bot with room always recruits over fighting; fighting a guarded
+        # Planet only happens once the roster is full (via _positive_beatable_targets
+        # below, which treats the guardian's Power as its defense).
+        if len(player.commanders) < 2:
+            guarded = _known_guarded_planets(player, game)
+            if guarded:
+                return "recruit", rng.choice(guarded).id
 
         targets = _positive_beatable_targets(player, commander, game)
         if targets:

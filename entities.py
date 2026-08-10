@@ -32,6 +32,12 @@ class Planet:
     marker_power: int = 0
     base_power_at_capture: int = 0                    # marker_power value set at time of capture;
                                                         # anything above this is "invested surplus"
+    commander: Optional[Commander] = None              # neutral, unowned Commander guarding this
+                                                        # Planet (the "Commander" feature) — hidden
+                                                        # until explored, same as values; defends
+                                                        # like an incumbent (own Power) until
+                                                        # recruited (free, needs a roster slot) or
+                                                        # defeated in combat (removed from the game)
 
     def known_to(self, player_idx: int) -> bool:
         return self.public or player_idx in self.revealed_to
@@ -62,17 +68,30 @@ def gen_planets(rng) -> list:
     return [Planet(id=i, values=pairs[i]) for i in range(len(pairs))]
 
 
-def draft(rng, commanders: list) -> list:
-    """Deal 2 commanders to each of 4 players (8 of 12 used). No swap step (simplification)."""
+def draft(rng, commanders: list):
+    """Deal 1 commander to each of 4 players (4 of 12 used at start) — only that
+    Commander scores VB until a second is recruited (see seed_planet_commanders).
+    No swap step (simplification). Returns (players, leftover_commanders) — the
+    other 8 Commanders are not drafted; they get seeded onto Planets instead."""
     pool = commanders[:]
     rng.shuffle(pool)
     players = []
     for p in range(N_PLAYERS):
-        hand = pool[p * 2:(p + 1) * 2]
+        hand = pool[p:p + 1]
         for c in hand:
             c.owner = p
         players.append(Player(idx=p, commanders=hand))
-    return players
+    return players, pool[N_PLAYERS:]
+
+
+def seed_planet_commanders(rng, planets: list, commanders: list) -> None:
+    """Place the given (unowned) Commanders on distinct random Planets as the
+    'Commander' feature — one per chosen Planet, a neutral defender/recruit until
+    a player recruits or defeats them. Remaining Planets get no feature (stub:
+    Commanders are the only feature type modeled so far)."""
+    chosen = rng.sample(range(len(planets)), len(commanders))
+    for pid, c in zip(chosen, commanders):
+        planets[pid].commander = c
 
 
 def score_planet_for_player(planet: Planet, player: Player) -> int:
