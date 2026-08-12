@@ -111,8 +111,9 @@ def make_rational_policy(explore_bias):
 
 
 def generic_policy(player, game, rng):
-    """Generic (no-Commander) action slot from owned-planet bonus: explore or
-    strengthen_planet only (withdraw/send need Commander identity)."""
+    """Generic (no-Commander) action slot from owned-planet bonus: explore,
+    strengthen_planet, or withdraw (send/recruit need Commander identity;
+    generic explore only peeks, never occupies)."""
     mism = _mismatched_own(player, game)
     if mism:
         return "withdraw", rng.choice(mism).id

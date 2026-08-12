@@ -3,7 +3,7 @@
 This repo is a minimal, throwaway simulation prototype of ONE sub-system of a
 larger board game (Mandate — full design in a separate project, not here).
 The goal is to test rule ideas against the design principles in
-`docs/zasady_hry_v0.md` (Z1–Z13) before they get built as a physical
+`zasady_hry_v0.md` (Z1–Z13) before they get built as a physical
 prototype. Not the full game — just the stub.
 
 ## Read first, every session
@@ -29,7 +29,7 @@ prototype. Not the full game — just the stub.
 - Explicitly distinguish a **structural** fix (changes the mechanism) from
   a **calibration** fix (tunes a number without changing the mechanism) —
   this distinction is the core diagnostic method in
-  `docs/zasady_hry_v0.md` §7 and matters a lot to Roman.
+  `zasady_hry_v0.md` §7 and matters a lot to Roman.
 - After any rule/engine change: re-run the relevant script(s) below and
   report deltas, don't just describe the change.
 

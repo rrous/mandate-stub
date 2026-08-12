@@ -118,7 +118,7 @@ result comes in. Don't just prose-summarize — keep the tables current.
 | Z9 | Kingmaking priced, not free | plausible | Ties favour incumbent (raises cost of a weak player flipping a planet zero-risk); eliminated players' markers stay as neutral obstacles, not weapons. Not stress-tested via counterfactual sweep. |
 | Z10 | Randomness before decisions | ✅ | No dice; only randomness is draft + planet shuffle + explore targeting, all pre-decision. |
 | Z11 | Few rules, real depth | ✅ so far | 6 actions (added `recruit`), 1 combat rule (now also covers guarded Planets), 1 scoring rule. First Planet-feature type (Commander) added, framed as one of a future family. |
-| Z12 | No snowball / suspense to the end | ❌ tied to Z2 | Same mechanism as Z2 — Power is free and permanent, so an early lead compounds. Not yet measured with a proper "suspense profile" (P(winner) over rounds). |
+| Z12 | No snowball / suspense to the end | ❌ tied to Z2 | Same mechanism as Z2 — Power is free and permanent, so an early lead compounds. Not yet measured with a proper "suspense profile" (P(winner) over rounds). Boredom-proxy metrics now defined (action-distribution entropy, turn-pattern autocorrelation, log compression ratio, Ely-style suspense profile, trajectory clustering — proxies that correlate with interestingness, not definitions of it; C-class stays necessary), waiting on per-round data from `sim_log.sqlite` — per-action rows exist for detailed games, but per-round VB isn't logged and needs replay-from-seed or a new table. |
 | Z13 | Nothing free | ✅ | Single currency (the Commander-turn); explore/withdraw/strengthen all cost the same scarce action. |
 
 ## Open problem: Z2/Z12 (dominant strategy)
@@ -177,6 +177,10 @@ snowball rather than countering it).
    further bumps cost more than 1 action).
 3. Lower VP_TARGET relative to typical game length, so patient buildup
    eats a bigger fraction of the game.
+4. Per-planet Power cap (TI/Diplomacy style): a Planet can hold at most
+   X Power total, regardless of source. Variant of #1 aimed at the same
+   diagnosis — makes the late one-commit sweep physically impossible
+   instead of just more expensive. Cheapest to test; pick this first.
 
 ## Open questions / known artifacts (not yet decided)
 
@@ -188,3 +192,21 @@ snowball rather than countering it).
   convergence are expected to shift a lot more as the ruleset develops, not
   worth chasing yet. Revisit once the ruleset is closer to stable.
 - Z3, Z6, Z7 have no simulation evidence yet at all.
+- Mismatch-planet frustration (a held Planet matching neither identity
+  Value scores −1 — 6/15 Planets for a two-distinct-Value identity, 10/15
+  under double commitment or with a single Commander): undecidable between
+  a Z3 violation (dead choice, Sobol ≈ 0) and intended Z13/Z5 tension —
+  resolve with a Sobol index of the match/mismatch decision, not by
+  intuition.
+- Phase 0 candidates parked (paper evaluation per `zasady_hry_v0.md` §7
+  before any code): (a) VB → Motivace as scoring currency; (b) Commander
+  required per Planet, possibly replacing Planet Values. Both invalidate
+  all existing simulation data.
+- Winner selection at race_to_target breaks a VB tie by seat index
+  (`max()` returns the first) — same artifact class as the round 2+
+  turn-order tie-break above; matters for any future Z4 draw metric.
+- `sim_log.sqlite` currently holds one run_tag (`baseline`: 300 games, 30
+  detailed), recorded *after* the jackpot-policy change; the pre-change
+  comparison batch (1.42 avg Commanders) was never committed. The schema
+  has no code-version column, so reusing a tag across code changes would
+  silently mix rulesets — always start a fresh tag after any rule change.

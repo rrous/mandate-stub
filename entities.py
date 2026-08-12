@@ -1,7 +1,7 @@
 """
 Mandate STUB v0 — entities.
-6 Values, 12 Commanders (2 per Value), 30 Planets (each of the C(6,2)=15 unordered
-value-pairs appears exactly twice). No map/geography — flat pool of Planets.
+6 Values, 12 Commanders (2 per Value), 15 Planets (each of the C(6,2)=15 unordered
+value-pairs appears exactly once, no duplicates). No map/geography — flat pool of Planets.
 """
 from dataclasses import dataclass, field
 from itertools import combinations

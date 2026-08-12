@@ -76,7 +76,7 @@ def _apply_action(game, player, commander, action, target_id):
         else:
             pl.revealed_to.add(player.idx)  # guarded / already held / no Commander -> peek only
     elif action == "strengthen_home":
-        commander.power = min(commander.power + 1, 10)
+        commander.power = min(commander.power + 1, MAX_POWER)
     elif action == "send":
         pl = game.planets[target_id]
         pl.public = True  # sending forces public reveal
@@ -117,7 +117,7 @@ def _apply_action(game, player, commander, action, target_id):
     elif action == "strengthen_planet":
         pl = game.planets[target_id]
         if pl.owner == player.idx:
-            pl.marker_power = min(pl.marker_power + 1, 10)
+            pl.marker_power = min(pl.marker_power + 1, MAX_POWER)
 
 
 def _resolve_evaluation(game):
@@ -203,7 +203,8 @@ def _extra_action_counts(game):
 def run_round(game, policies, generic_policy=None):
     """policies: dict player_idx -> callable(player, commander, game, rng)
     generic_policy: callable(player, game, rng) -> (action, target), restricted to
-    'explore'/'strengthen_planet' (no Commander identity available)."""
+    'explore'/'strengthen_planet'/'withdraw' (actions needing no Commander identity;
+    generic explore only peeks, never occupies)."""
     seq = _turn_order_for_round(game)
     used = {p.idx: 0 for p in game.players}
     for player in seq:
