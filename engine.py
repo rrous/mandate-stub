@@ -14,6 +14,10 @@ MAX_ROUNDS = 60  # safety cap; hitting this is logged as an anomaly, not a real 
 class Config:
     marker_defense_power: int = None  # None = legacy: marker_power = capturing commander's power
     actions_divisor: int = None       # None = off; else +1 generic action per N owned planets (floor)
+    planet_power_cap: int = None      # None = off (cap = MAX_POWER, i.e. no extra ceiling); else a
+                                       # Planet's marker_power can never exceed this, regardless of
+                                       # source (capture value or repeated strengthen_planet) --
+                                       # candidate #4, see STATUS.md
 
 
 @dataclass
@@ -28,6 +32,8 @@ class Game:
     winner: int = None
     end_reason: str = None
     rounds_played: int = 0
+    cap_hit_count: int = 0  # times planet_power_cap actually clamped a marker_power assignment
+                             # (no-op / always 0 when planet_power_cap is None)
 
     def alive_players(self):
         return [p for p in self.players if p.alive]
@@ -39,6 +45,17 @@ def new_game(rng, config=None):
     players, leftover = draft(rng, commanders)
     seed_planet_commanders(rng, planets, leftover)
     return Game(rng=rng, planets=planets, players=players, config=config or Config())
+
+
+def _set_marker_power(game, pl, raw_value):
+    """Sets pl.marker_power to raw_value, clamped at Config.planet_power_cap (or MAX_POWER
+    if the lever is off). A Planet's held Power is capped 'regardless of source' -- both a
+    capture value (commander/defense power at time of capture) and repeated strengthen_planet
+    bumps go through here."""
+    cap = game.config.planet_power_cap if game.config.planet_power_cap is not None else MAX_POWER
+    if raw_value > cap:
+        game.cap_hit_count += 1
+    pl.marker_power = min(raw_value, cap)
 
 
 def _return_power_home(game, player_idx, amount):
@@ -95,10 +112,9 @@ def _apply_action(game, player, commander, action, target_id):
             pl.commander = None
             pl.owner = player.idx
             pl.public = True
-            if game.config.marker_defense_power is not None:
-                pl.marker_power = game.config.marker_defense_power
-            else:
-                pl.marker_power = commander.power
+            raw = game.config.marker_defense_power if game.config.marker_defense_power is not None \
+                else commander.power
+            _set_marker_power(game, pl, raw)
             pl.base_power_at_capture = pl.marker_power
             if hasattr(game, "capture_log"):
                 game.capture_log.append({
@@ -117,7 +133,7 @@ def _apply_action(game, player, commander, action, target_id):
     elif action == "strengthen_planet":
         pl = game.planets[target_id]
         if pl.owner == player.idx:
-            pl.marker_power = min(pl.marker_power + 1, MAX_POWER)
+            _set_marker_power(game, pl, pl.marker_power + 1)
 
 
 def _resolve_evaluation(game):
@@ -150,10 +166,9 @@ def _resolve_evaluation(game):
             pl.owner = new_owner
             if defeated_guardian:
                 pl.commander = None  # lost the fight -> removed from the game (not recruited)
-            if game.config.marker_defense_power is not None:
-                pl.marker_power = game.config.marker_defense_power
-            else:
-                pl.marker_power = new_power
+            raw = game.config.marker_defense_power if game.config.marker_defense_power is not None \
+                else new_power
+            _set_marker_power(game, pl, raw)
             pl.base_power_at_capture = pl.marker_power
             if hasattr(game, "capture_log"):
                 game.capture_log.append({

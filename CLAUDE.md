@@ -37,9 +37,11 @@ prototype. Not the full game — just the stub.
 ```
 python3 trace.py                 # one seeded game, per-round summary table
 python3 trace_detailed.py        # one seeded game, full per-action + board log (verbose)
-python3 run_sim_v3.py            # Monte Carlo sweep: baseline vs. marker_defense_power vs. actions_divisor
+python3 run_sim_v3.py            # Monte Carlo sweep: baseline vs. marker_defense_power vs. actions_divisor vs. planet_power_cap
 python3 run_sim_v4_overlap.py    # Monte Carlo: does win rate correlate with identity Value-overlap?
 python3 run_sim_logged.py --run-tag <label> -n 1500   # persist a batch to sim_log.sqlite (see below)
+python3 analyze_boredom.py       # Z12 boredom proxies (entropy, autocorr, compression, suspense,
+                                  # trajectory clustering) on a run_tag's detailed games, via seed replay
 ```
 For a new hypothesis Roman raises ("does X correlate with the win rate"),
 copy the pattern in `run_sim_v4_overlap.py` rather than writing a new

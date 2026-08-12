@@ -69,6 +69,13 @@ result comes in. Don't just prose-summarize — keep the tables current.
   Commander's Power). Default off (None = legacy: marker_power = capturing
   Commander's Power). Tested at 1: narrows the dominant-strategy win-rate
   spread meaningfully (see below) — promising, not yet made default.
+- **Planet Power cap**: `Config.planet_power_cap` optionally sets a hard
+  ceiling on a Planet's `marker_power`, from any source (capture or
+  repeated `strengthen_planet`). Default off (None = ceiling is
+  `MAX_POWER`=10, i.e. no extra limit beyond the existing one). Tested at
+  {2,3,5}: little effect on its own (see Open problem below) — kept in the
+  engine as a general lever, not recommended as the way to reach the
+  `marker_defense_power=1` effect.
 - **Bot policy for recruit-vs-fight**: rational bots always recruit a known
   guarded Planet over fighting for it whenever they have a free roster slot
   — recruit is (near-)strictly better (guaranteed vs. Power-conditional,
@@ -118,8 +125,60 @@ result comes in. Don't just prose-summarize — keep the tables current.
 | Z9 | Kingmaking priced, not free | plausible | Ties favour incumbent (raises cost of a weak player flipping a planet zero-risk); eliminated players' markers stay as neutral obstacles, not weapons. Not stress-tested via counterfactual sweep. |
 | Z10 | Randomness before decisions | ✅ | No dice; only randomness is draft + planet shuffle + explore targeting, all pre-decision. |
 | Z11 | Few rules, real depth | ✅ so far | 6 actions (added `recruit`), 1 combat rule (now also covers guarded Planets), 1 scoring rule. First Planet-feature type (Commander) added, framed as one of a future family. |
-| Z12 | No snowball / suspense to the end | ❌ tied to Z2 | Same mechanism as Z2 — Power is free and permanent, so an early lead compounds. Not yet measured with a proper "suspense profile" (P(winner) over rounds). Boredom-proxy metrics now defined (action-distribution entropy, turn-pattern autocorrelation, log compression ratio, Ely-style suspense profile, trajectory clustering — proxies that correlate with interestingness, not definitions of it; C-class stays necessary), waiting on per-round data from `sim_log.sqlite` — per-action rows exist for detailed games, but per-round VB isn't logged and needs replay-from-seed or a new table. |
+| Z12 | No snowball / suspense to the end | ❌ tied to Z2 | Same mechanism as Z2 — Power is free and permanent, so an early lead compounds. First boredom-proxy pass done (`analyze_boredom.py`, 30-game detailed `baseline` sample; see below) — proxies only, not a definition of fun, C-class stays necessary. |
 | Z13 | Nothing free | ✅ | Single currency (the Commander-turn); explore/withdraw/strengthen all cost the same scarce action. |
+
+## Z12 boredom-proxy pass (`analyze_boredom.py`)
+
+30-game detailed `baseline` sample from `sim_log.sqlite`, replayed from the
+stored seed to reconstruct per-round VB (schema has no per-round VB column;
+replay verified byte-for-byte identical to the stored `actions` table on
+all 30 games — deterministic, safe to trust). Five proxies, per handoff
+step 2; none of these define "fun", all are C-class-pending correlates:
+
+- **Action-distribution entropy per policy per round**: no consistent
+  trend. `lean_explore` declines round-over-round (1.83→1.35 bits,
+  first-half vs. second-half of its own rounds); `stacker` *rises*
+  (1.48→2.01); `explorer`/`lean_stack` roughly flat. N=30 games / ≤10
+  rounds each gives thin per-round samples (n as low as 6–15 by round 8+)
+  — no usable signal either way yet, not narrow enough to call "repetition
+  builds over time" true or false.
+- **Lag-1 repeat rate** (P(action_t == action_t-1) per policy, pooled):
+  0.43–0.51 across all four policies, all ~0.13–0.19 above what their own
+  action-type mix would predict under i.i.d. — real positive
+  autocorrelation (bursty play: repeated `explore` while jackpot-seeking,
+  repeated `strengthen_home` while patient-building, etc.), but the excess
+  is similar magnitude across all four policies, so it doesn't distinguish
+  any one policy as more repetitive/boring than the others.
+- **zlib compression ratio** of each game's action log: mean 0.319, narrow
+  range (0.274–0.371) across all 30 games. Stack-family-won games (0.325)
+  vs. explore-family-won games (0.314) — no meaningful split, within noise
+  at this N.
+- **Suspense profile** (Ely et al. quadratic-variation of belief-in-
+  eventual-winner, proxy belief = own positive VB share of the table):
+  the one proxy with a real, non-confounded signal. When a stack-family
+  policy (`stacker`/`lean_stack`) wins, the >50%-belief threshold is
+  reached later (round 2.5 avg, ~30% into that game's own length) and
+  less reliably (only 71% of stack-family wins ever cross 50% belief
+  before the game ends) than when an explore-family policy wins (round
+  1.3, ~17% into the game, 88% cross the threshold). This **supports**
+  the standing Z2/Z12 diagnosis directly: explorer-family wins read as an
+  early first-mover land-grab that locks in fast; stack-family wins read
+  as the "late one-commit sweep" already named in the diagnosis above —
+  genuinely undecided until near the end, which is what makes it land as
+  disproportionate when it lands. (Raw summed suspense score itself is a
+  worse readout than commit-round/commit-fraction here: a single big early
+  jump for an explore-family win inflates the sum despite representing an
+  *early* decision, the opposite of what "high suspense" should mean —
+  noted as a limitation of the plain quadratic-variation number, not of
+  the commit-round readout.) N=14 stack-family / 16 explore-family wins —
+  real direction, small sample, re-check after the next structural change.
+- **Trajectory clustering** (whole-game action bigrams, greedy cosine
+  clustering, threshold 0.90): 17 distinct clusters out of 30 games —
+  largest cluster n=9 (mixed winner policies), rest singletons/small. No
+  single dominant "story" at this coarse resolution; clustering is
+  greedy/order-dependent so treat the count as indicative, not a stable
+  partition.
 
 ## Open problem: Z2/Z12 (dominant strategy)
 
@@ -171,16 +230,43 @@ than `stacker` actually reforming its behaviour — not a strong effect yet.
 **Tested, rejected**: `actions_divisor` (extra actions per owned Planet) —
 no effect, slightly counterproductive at low divisors (rewards the
 snowball rather than countering it).
+**Tested, mostly rejected**: `Config.planet_power_cap` (per-planet Power
+cap, TI/Diplomacy style — a Planet's `marker_power` can never exceed X,
+regardless of source: capture value or repeated `strengthen_planet`) —
+N=1500, baseline cell, `X ∈ {2, 3, 5}`: spread barely moves (10.6pp
+baseline → 9.7pp at X=2, 10.0pp at X=3, 10.6pp — no change — at X=5), vs.
+`marker_defense_power=1`'s 6.3pp on the same baseline. The cap *is* biting
+(83% of games clamp at least one assignment at X=2, down to 24% at X=5)
+and contested captures do rise a bit (3541 baseline → 4600 at X=2), but
+not enough to touch the win-rate spread — consistent with the standing
+diagnosis that defense mechanics are secondary (most captures are of
+*free* Planets: 14139/3541 free/contested at baseline, ~80% free). At the
+one setting where it does move the spread, `X=1`, the result is not new
+information: `planet_power_cap=1` reproduces `marker_defense_power=1`
+*exactly* (identical win-rate breakdown and identical free/contested
+capture counts, byte-for-byte, same seed) — because at X=1 every capture's
+`marker_power` floors to 1 regardless of the capturing Commander's actual
+Power, which is precisely what `marker_defense_power=1` already does. The
+one real difference between the two levers (`planet_power_cap` also caps
+`strengthen_planet`, `marker_defense_power` doesn't touch it) never shows
+up because bots almost never use `strengthen_planet` (see Confirmed
+ruleset). **Conclusion: this is a calibration finding, not a structural
+one** — `planet_power_cap` is not a cheaper/different path to the
+diagnosis, it's the same mechanism as the already-tested lever, and only
+matches its effect at the calibration point where the two levers become
+mechanically identical. Combination sweep (`marker_defense_power=1` ×
+`planet_power_cap ∈ {2,3,5}`) confirms this: identical breakdown to
+`marker_defense_power=1` alone at every X — no synergy, because mdp=1
+already forces every capture's value below all three tested caps, so the
+cap never has anything left to clamp (cap-hit rate drops to 0.5–1.3% of
+games). Not worth carrying as a separate lever; if a per-planet cap is
+wanted going forward, use `marker_defense_power`, not this.
 **Not yet tested** (candidates, pick one next):
 1. Power decay if a Commander isn't sent within N rounds.
 2. Escalating cost for repeated `strengthen_home` (first bump cheap,
    further bumps cost more than 1 action).
 3. Lower VP_TARGET relative to typical game length, so patient buildup
    eats a bigger fraction of the game.
-4. Per-planet Power cap (TI/Diplomacy style): a Planet can hold at most
-   X Power total, regardless of source. Variant of #1 aimed at the same
-   diagnosis — makes the late one-commit sweep physically impossible
-   instead of just more expensive. Cheapest to test; pick this first.
 
 ## Open questions / known artifacts (not yet decided)
 
@@ -197,7 +283,31 @@ snowball rather than countering it).
   under double commitment or with a single Commander): undecidable between
   a Z3 violation (dead choice, Sobol ≈ 0) and intended Z13/Z5 tension —
   resolve with a Sobol index of the match/mismatch decision, not by
-  intuition.
+  intuition. **Proposed parametrization (design only, not implemented,
+  needs confirmation before coding)**: today there's no real "take
+  mismatch vs. ignore" choice to measure — direct-occupation `explore`
+  claims an unclaimed Planet before its Values are known, and the current
+  policy withdraws a mismatch instantly and unconditionally
+  (`_mismatched_own`, top priority in every policy). The decidable
+  question is what happens *after* the mismatch is revealed: hold vs.
+  withdraw. Two factors: (1) `p_hold_mismatch ∈ [0,1]` — per-round
+  probability of holding instead of withdrawing (re-rolled each round the
+  mismatch persists; p=0 reproduces exactly today's behaviour, so it's a
+  strict superset, not a new mechanic); (2) `denial_weight ∈ [0,1]` — how
+  much the hold decision weighs "withdrawing hands this Planet to a rival
+  who'd score ≥1 on it" (0 = purely selfish/myopic, 1 = always hold if any
+  rival with `known_to` visibility would score positively) — this factor
+  is what would let the analysis actually distinguish Z3-dead-choice from
+  intended Z5/Z13 denial tension, since a Sobol index near 0 on
+  `p_hold_mismatch` alone wouldn't rule out denial-driven holding
+  mattering. Outputs to regress: win rate of the exhibiting policy, and a
+  "rounds spent VB-negative from held mismatches" regret metric. Per
+  `zasady_hry_v0.md` §7's own method (parameter sweep before anything
+  heavier), start with a plain OFAT sweep of `p_hold_mismatch` alone
+  (denial_weight=0) before adding the second factor and any real
+  Sobol/Saltelli machinery — stdlib-only per this repo's constraint, so a
+  proper Sobol sampler would need to be hand-rolled, not pulled from
+  SALib.
 - Phase 0 candidates parked (paper evaluation per `zasady_hry_v0.md` §7
   before any code): (a) VB → Motivace as scoring currency; (b) Commander
   required per Planet, possibly replacing Planet Values. Both invalidate
