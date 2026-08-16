@@ -34,7 +34,7 @@ ACTION_TYPES = ["explore", "send", "recruit", "strengthen_home", "strengthen_pla
 
 # ---------------------------------------------------------------- replay ----
 
-def replay_game(seed, marker_defense_power, actions_divisor):
+def replay_game(seed, marker_defense_power, actions_divisor, planet_power_cap=None):
     """Reproduces exactly what run_sim_logged.py did to produce this game_id:
     same rng-consumption order (policy-permutation shuffle happens on the same
     rng object before the game itself runs), so the resulting board and action
@@ -44,7 +44,8 @@ def replay_game(seed, marker_defense_power, actions_divisor):
     rng.shuffle(perm)
     seat_policy = {j: perm[j] for j in range(4)}
     policies_by_idx = {j: POLICIES[perm[j]] for j in range(4)}
-    config = Config(marker_defense_power=marker_defense_power, actions_divisor=actions_divisor)
+    config = Config(marker_defense_power=marker_defense_power, actions_divisor=actions_divisor,
+                     planet_power_cap=planet_power_cap)
 
     game = new_game(rng, config=config)
     game.action_log = []
@@ -118,22 +119,45 @@ def main():
     ap.add_argument("--run-tag", default="baseline")
     ap.add_argument("--db", default="sim_log.sqlite")
     ap.add_argument("--cluster-threshold", type=float, default=0.90)
+    ap.add_argument("--git-commit", default=None,
+                     help="ruleset version whose detailed games to analyze; default = the "
+                          "newest version present in the run_tag. A run_tag can hold "
+                          "detailed batches from several versions (often with identical "
+                          "seeds, see run_sim_logged.py's fixed default --seed), so pooling "
+                          "them would double-count duplicate games -- one version at a time.")
     args = ap.parse_args()
 
     conn = sqlite3.connect(args.db)
     conn.row_factory = sqlite3.Row
+    versions = [r[0] for r in conn.execute(
+        "SELECT git_commit FROM games WHERE run_tag=? AND detailed=1 "
+        "GROUP BY git_commit ORDER BY MAX(game_id)", (args.run_tag,))]
+    if args.git_commit is not None:
+        target_commit = args.git_commit
+        if target_commit not in versions:
+            raise SystemExit(f"no detailed games for git_commit={target_commit!r} in "
+                             f"run_tag={args.run_tag!r}; available: {versions}")
+    else:
+        target_commit = versions[-1] if versions else None  # newest = highest game_id
     rows = conn.execute(
-        "SELECT game_id, seed, marker_defense_power, actions_divisor, "
+        "SELECT game_id, seed, marker_defense_power, actions_divisor, planet_power_cap, "
         "winner_seat, winner_policy, rounds_played, end_reason FROM games "
-        "WHERE run_tag=? AND detailed=1 ORDER BY game_id", (args.run_tag,)
+        "WHERE run_tag=? AND detailed=1 AND git_commit IS ? ORDER BY game_id",
+        (args.run_tag, target_commit)
     ).fetchall()
-    print(f"=== Boredom-proxy analysis: run_tag={args.run_tag!r}, {len(rows)} detailed games ===\n")
+    print(f"=== Boredom-proxy analysis: run_tag={args.run_tag!r}, "
+          f"git_commit={target_commit!r}, {len(rows)} detailed games ===")
+    if len(versions) > 1:
+        print(f"(run_tag also holds detailed games from other versions: "
+              f"{[v for v in versions if v != target_commit]} -- pass --git-commit to compare)")
+    print()
 
     games = []
     mismatches = 0
     for row in rows:
         game, seat_policy, vb_by_round = replay_game(
-            row["seed"], row["marker_defense_power"], row["actions_divisor"])
+            row["seed"], row["marker_defense_power"], row["actions_divisor"],
+            row["planet_power_cap"])
         ok = verify_replay_matches_log(conn, row["game_id"], game, seat_policy)
         if not ok:
             mismatches += 1
