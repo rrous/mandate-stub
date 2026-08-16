@@ -16,7 +16,9 @@ Two tiers, matched to run_sim_logged.py's --detailed-n:
 `run_tag` groups games from one run_sim_logged.py invocation (one lever
 setting / one hypothesis) so queries can GROUP BY / compare across tags.
 """
+import os
 import sqlite3
+import subprocess
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -25,6 +27,7 @@ CREATE TABLE IF NOT EXISTS games (
     seed INTEGER NOT NULL,
     marker_defense_power INTEGER,
     actions_divisor INTEGER,
+    planet_power_cap INTEGER,
     winner_seat INTEGER,
     winner_policy TEXT,
     end_reason TEXT NOT NULL,
@@ -33,7 +36,13 @@ CREATE TABLE IF NOT EXISTS games (
     n_captures_contested INTEGER NOT NULL,
     n_recruits INTEGER NOT NULL,
     n_guardians_defeated INTEGER NOT NULL,
-    detailed INTEGER NOT NULL DEFAULT 0
+    detailed INTEGER NOT NULL DEFAULT 0,
+    git_commit TEXT,   -- short hash of the ruleset version this game ran under (see
+                        -- get_git_state / compare_versions.py); NULL for games logged
+                        -- before this column existed
+    dirty INTEGER       -- 1 if the working tree had uncommitted changes (outside this
+                         -- db file itself) at record time -- git_commit alone can't
+                         -- reproduce a dirty run
 );
 CREATE TABLE IF NOT EXISTS game_players (
     game_id INTEGER NOT NULL REFERENCES games(game_id),
@@ -77,12 +86,50 @@ CREATE INDEX IF NOT EXISTS idx_captures_game ON captures(game_id);
 def get_conn(path):
     conn = sqlite3.connect(path)
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
 
 
-def record_game(conn, run_tag, seed, config, game, seat_policy, detailed):
+def _migrate(conn):
+    """Adds columns introduced after games already existed in a committed
+    sim_log.sqlite (CREATE TABLE IF NOT EXISTS doesn't retrofit existing
+    tables). Safe to call on every connect -- no-ops once columns exist."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(games)")}
+    for name, decl in [("planet_power_cap", "INTEGER"), ("git_commit", "TEXT"),
+                        ("dirty", "INTEGER")]:
+        if name not in cols:
+            conn.execute(f"ALTER TABLE games ADD COLUMN {name} {decl}")
+
+
+def get_git_state(repo_dir=None):
+    """Best-effort (short_commit, dirty) of the working tree, so every logged
+    batch can be tied back to the exact ruleset version it ran under --
+    see compare_versions.py. dirty=True means tracked files OTHER than the
+    sim_log.sqlite db itself (which this run is about to modify, so it's
+    excluded from the check) differ from that commit -- i.e. git_commit
+    alone won't fully reproduce this batch. Returns (None, None) if git is
+    unavailable (e.g. not a checkout) -- pre-versioning rows in this repo's
+    committed db are also NULL for this reason, not because they're a
+    different case."""
+    repo_dir = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=repo_dir,
+            capture_output=True, text=True, check=True).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--", ".", ":!sim_log.sqlite"],
+            cwd=repo_dir, capture_output=True, text=True, check=True).stdout
+        return commit, bool(status.strip())
+    except Exception:
+        return None, None
+
+
+def record_game(conn, run_tag, seed, config, game, seat_policy, detailed,
+                 git_commit=None, dirty=None):
     """seat_policy: dict seat_idx -> policy name string. game must have been run
-    with record_captures=True (record_actions=True too, iff detailed)."""
+    with record_captures=True (record_actions=True too, iff detailed).
+    git_commit/dirty: pass the result of get_git_state(), called once per batch
+    (not per game) by the caller -- see run_sim_logged.py."""
     free = sum(1 for e in game.capture_log if not e["contested"])
     contested = sum(1 for e in game.capture_log if e["contested"])
     recruits = sum(1 for e in game.capture_log if e.get("recruited"))
@@ -90,12 +137,14 @@ def record_game(conn, run_tag, seed, config, game, seat_policy, detailed):
 
     cur = conn.execute(
         "INSERT INTO games (run_tag, seed, marker_defense_power, actions_divisor, "
-        "winner_seat, winner_policy, end_reason, rounds_played, n_captures_free, "
-        "n_captures_contested, n_recruits, n_guardians_defeated, detailed) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "planet_power_cap, winner_seat, winner_policy, end_reason, rounds_played, "
+        "n_captures_free, n_captures_contested, n_recruits, n_guardians_defeated, "
+        "detailed, git_commit, dirty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (run_tag, seed, config.marker_defense_power, config.actions_divisor,
-         game.winner, seat_policy.get(game.winner), game.end_reason, game.rounds_played,
-         free, contested, recruits, guardians_defeated, int(detailed)),
+         config.planet_power_cap, game.winner, seat_policy.get(game.winner),
+         game.end_reason, game.rounds_played, free, contested, recruits,
+         guardians_defeated, int(detailed), git_commit,
+         None if dirty is None else int(dirty)),
     )
     game_id = cur.lastrowid
 

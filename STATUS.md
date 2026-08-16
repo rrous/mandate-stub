@@ -110,6 +110,21 @@ result comes in. Don't just prose-summarize — keep the tables current.
   between "rivals" who were the same player). Fixed by deduplicating
   arrivals per player before computing the evaluation winner.
 
+## Ruleset versioning (archiving past versions, comparing playability over time)
+
+As of this session, every batch `run_sim_logged.py` logs is auto-tagged
+with the git commit it ran under (`sim_log.sqlite.games.git_commit`, plus
+a `dirty` flag if the working tree didn't exactly match that commit).
+No separate version scheme — git commit hash is the version, the commit
+message is its description, `sim_log.sqlite` is the archive. Run
+`compare_versions.py` to see win-rate spread (Z2), mean rounds / cap-hit
+rate (Z8), and free/contested capture share, one row per version, oldest
+first. See `CLAUDE.md`'s "Ruleset versioning" section for the workflow
+(commit before logging a batch meant to be comparable later). The
+existing `baseline` batch (300 games, pre-dates this feature) was
+backfilled to `git_commit='e8c953a'` based on file-mtime/STATUS.md
+evidence, not measured live — documented in the backfill commit.
+
 ## Z1–Z13 assessment (current)
 
 | # | Principle | Status | Evidence |
@@ -315,8 +330,10 @@ wanted going forward, use `marker_defense_power`, not this.
 - Winner selection at race_to_target breaks a VB tie by seat index
   (`max()` returns the first) — same artifact class as the round 2+
   turn-order tie-break above; matters for any future Z4 draw metric.
-- `sim_log.sqlite` currently holds one run_tag (`baseline`: 300 games, 30
-  detailed), recorded *after* the jackpot-policy change; the pre-change
-  comparison batch (1.42 avg Commanders) was never committed. The schema
-  has no code-version column, so reusing a tag across code changes would
-  silently mix rulesets — always start a fresh tag after any rule change.
+- `sim_log.sqlite`'s `baseline` run_tag mixes games from more than one
+  ruleset version under one label (30 detailed games logged post-jackpot-
+  policy, an earlier 1.42-avg-Commanders comparison batch never
+  committed) — `git_commit`/`compare_versions.py` (see below) now
+  separates versions within a shared run_tag going forward, but doesn't
+  retroactively fix batches that predate the jackpot-policy change and
+  were never logged to begin with.

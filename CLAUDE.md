@@ -42,6 +42,7 @@ python3 run_sim_v4_overlap.py    # Monte Carlo: does win rate correlate with ide
 python3 run_sim_logged.py --run-tag <label> -n 1500   # persist a batch to sim_log.sqlite (see below)
 python3 analyze_boredom.py       # Z12 boredom proxies (entropy, autocorr, compression, suspense,
                                   # trajectory clustering) on a run_tag's detailed games, via seed replay
+python3 compare_versions.py      # objective playability metrics across ruleset versions (git commits)
 ```
 For a new hypothesis Roman raises ("does X correlate with the win rate"),
 copy the pattern in `run_sim_v4_overlap.py` rather than writing a new
@@ -58,6 +59,35 @@ of writing a new one-off harness for every question. The file is committed
 (this environment doesn't persist otherwise) — expect it to grow; re-run
 `run_sim_logged.py` with a `--run-tag` per lever/hypothesis so queries can
 `GROUP BY run_tag`.
+
+## Ruleset versioning & comparing playability across versions
+Future rules will keep changing a lot as specific game elements get
+designed — this repo needs to compare objective playability metrics
+against *past* rulesets, not just describe the current one. The
+versioning system is deliberately minimal, no separate scheme to
+maintain: **a git commit hash IS the ruleset version, the commit message
+IS its description.** `run_sim_logged.py` auto-tags every batch it logs
+with the commit it ran under (`simlog.get_git_state()`), flagging it
+`dirty` if the working tree didn't match that commit exactly. Because of
+this:
+- **Commit before logging a batch you want comparable later.** A batch
+  logged against a dirty tree still gets recorded (with a `dirty` flag
+  and a printed warning), but its exact ruleset isn't reproducible from
+  the commit hash alone — fine for a quick look, not for the permanent
+  record.
+- **After confirming a rule change, log a fresh `baseline` batch** (same
+  `--run-tag baseline`, no levers) so `compare_versions.py` has a new row
+  to show. `run_tag` still separates *levers* (`mdp1`, `cap2`, ...) from
+  each other; git commit separates *versions* from each other — they're
+  orthogonal axes, don't conflate them.
+- **`compare_versions.py`** prints win-rate spread (Z2 proxy), mean
+  rounds + MAX_ROUNDS cap-hit rate (Z8 proxy), and free/contested capture
+  share, one row per version, oldest first, labelled with the commit's own
+  message. Use it instead of relying on STATUS.md prose to remember what
+  a past version's numbers were.
+- Nothing needs archiving separately — git already keeps every past
+  version of the code; `sim_log.sqlite`'s `git_commit` column is what ties
+  simulation results back to it.
 
 ## After every session
 Update `STATUS.md`: move resolved open questions into the confirmed
