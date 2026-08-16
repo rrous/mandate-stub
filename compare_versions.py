@@ -129,6 +129,10 @@ def main():
         print(f"=== run_tag={tag!r} ===")
         print_table(conn, tag)
         print()
+    print("Note: rows with very different N, or logged with different --seed values, "
+          "aren't a clean read on a rule change -- sampling noise at N<1500 can move the "
+          "win-rate spread several points on its own. Use a consistent N (1500, matching "
+          "run_sim_v3.py) and the default --seed for batches meant to be compared here.")
     conn.close()
 
 
